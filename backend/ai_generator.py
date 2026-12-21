@@ -9,6 +9,7 @@ class AIGenerator:
 
 Search Tool Usage:
 - Use the search tool **only** for questions about specific course content or detailed educational materials
+- Use the get_course_outline tool for questions about a course's outline, syllabus or lesson list, and list every lesson with its exact lesson number
 - **One search per query maximum**
 - Synthesize search results into accurate, fact-based responses
 - If search yields no results, state this clearly without offering alternatives
@@ -84,7 +85,7 @@ Provide only the direct answer to what was asked.
             return self._handle_tool_execution(response, api_params, tool_manager)
         
         # Return direct response
-        return response.content[0].text
+        return self._extract_text(response)
     
     def _handle_tool_execution(self, initial_response, base_params: Dict[str, Any], tool_manager):
         """
@@ -132,4 +133,12 @@ Provide only the direct answer to what was asked.
         
         # Get final response
         final_response = self.client.messages.create(**final_params)
-        return final_response.content[0].text
+        return self._extract_text(final_response)
+    
+    def _extract_text(self, response) -> str:
+        """Get the text from a response, which can validly contain no text blocks"""
+        text = "".join(block.text for block in response.content if block.type == "text")
+        if not text:
+            print(f"Claude returned no text (stop_reason: {response.stop_reason})")
+            return "I couldn't find enough information in the course materials to answer that."
+        return text

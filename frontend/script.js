@@ -71,7 +71,12 @@ async function sendMessage() {
             })
         });
 
-        if (!response.ok) throw new Error('Query failed');
+        if (!response.ok) {
+            // Show the backend's user-facing message when there is one
+            const errorData = await response.json().catch(() => null);
+            const detail = errorData?.detail;
+            throw new Error(typeof detail === 'string' ? detail : 'Query failed');
+        }
 
         const data = await response.json();
         

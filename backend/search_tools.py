@@ -113,6 +113,69 @@ class CourseSearchTool(Tool):
         
         return "\n\n".join(formatted)
 
+
+class CourseOutlineTool(Tool):
+    """Tool for retrieving a course's lesson list from the course catalog"""
+    
+    def __init__(self, vector_store: VectorStore):
+        self.store = vector_store
+        self.last_sources = []  # Track sources from last lookup
+    
+    def get_tool_definition(self) -> Dict[str, Any]:
+        """Return Anthropic tool definition for this tool"""
+        return {
+            "name": "get_course_outline",
+            "description": "Get a course's title, link and complete lesson list. Use for questions about a course's outline, syllabus or lessons",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "course_name": {
+                        "type": "string",
+                        "description": "Course title (partial matches work, e.g. 'MCP', 'Introduction')"
+                    }
+                },
+                "required": ["course_name"]
+            }
+        }
+    
+    def execute(self, course_name: str) -> str:
+        """
+        Execute the outline tool with given parameters.
+        
+        Args:
+            course_name: Course to get the outline for
+            
+        Returns:
+            Formatted course outline or error message
+        """
+        
+        # Resolve the name, then look the course up in the catalog
+        course_title = self.store._resolve_course_name(course_name)
+        course = next(
+            (c for c in self.store.get_all_courses_metadata() if c["title"] == course_title),
+            None
+        )
+        if not course:
+            return f"No course found matching '{course_name}'"
+        
+        self.last_sources = [course_title]
+        return self._format_outline(course_name, course)
+    
+    def _format_outline(self, course_name: str, course: Dict[str, Any]) -> str:
+        """Format course metadata as an outline with lessons in order"""
+        lessons = sorted(course.get("lessons", []), key=lambda lesson: lesson["lesson_number"])
+        
+        # Name matching always returns the closest course, so let the AI reject a wrong one
+        lines = [
+            f"Closest match for '{course_name}' (if this is a different course, say the requested course was not found):",
+            f"Course: {course['title']}",
+            f"Link: {course.get('course_link') or 'not available'}",
+            f"Lessons ({len(lessons)}):"
+        ]
+        lines += [f"Lesson {lesson['lesson_number']}: {lesson['lesson_title']}" for lesson in lessons]
+        
+        return "\n".join(lines)
+
 class ToolManager:
     """Manages available tools for the AI"""
     

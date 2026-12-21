@@ -7,6 +7,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel
 from typing import List, Optional
+import anthropic
 import os
 
 from config import config
@@ -51,6 +52,20 @@ class CourseStats(BaseModel):
     total_courses: int
     course_titles: List[str]
 
+def get_user_error_message(error: Exception) -> str:
+    """Map an error to a message that is safe to show to users"""
+    if isinstance(error, (anthropic.AuthenticationError, anthropic.PermissionDeniedError)):
+        return "The AI service rejected the server's credentials. Please check the API key configuration."
+    if isinstance(error, anthropic.NotFoundError):
+        return "The configured AI model is not available. Please check the model configuration."
+    if isinstance(error, anthropic.RateLimitError):
+        return "The AI service is receiving too many requests. Please try again shortly."
+    if isinstance(error, anthropic.APIConnectionError):
+        return "Could not reach the AI service. Please try again shortly."
+    if isinstance(error, anthropic.APIError):
+        return "The AI service could not process the request. Please try again later."
+    return "Something went wrong while processing your question. Please try again."
+
 # API Endpoints
 
 @app.post("/api/query", response_model=QueryResponse)
@@ -71,7 +86,9 @@ async def query_documents(request: QueryRequest):
             session_id=session_id
         )
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        # Log the details on the server and return only a safe message
+        print(f"Error processing query: {type(e).__name__}: {e}")
+        raise HTTPException(status_code=500, detail=get_user_error_message(e))
 
 @app.get("/api/courses", response_model=CourseStats)
 async def get_course_stats():
