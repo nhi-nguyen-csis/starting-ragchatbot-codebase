@@ -22,8 +22,13 @@ class Config:
     MAX_RESULTS: int = 5         # Maximum search results to return
     MAX_HISTORY: int = 2         # Number of conversation messages to remember
     
+    # Course outline summaries: limits on the transcript text sent to Claude
+    OUTLINE_TOKEN_BUDGET: int = 8000   # Maximum for a whole course
+    OUTLINE_LESSON_TOKENS: int = 750   # Maximum for each lesson
+    
     # Database paths
     CHROMA_PATH: str = "./chroma_db"  # ChromaDB storage location
+    OUTLINE_CACHE_PATH: str = "./outline_cache.json"  # Saved course outlines
 
 config = Config()
 

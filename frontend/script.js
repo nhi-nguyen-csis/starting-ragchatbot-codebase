@@ -3,6 +3,7 @@ const API_URL = '/api';
 
 // Global state
 let currentSessionId = null;
+let currentChat = 0; // Increases with every new chat, to spot replies meant for an earlier one
 
 // DOM elements
 let chatMessages, chatInput, sendButton, totalCourses, courseTitles;
@@ -30,6 +31,12 @@ function setupEventListeners() {
     });
     
     
+    // New chat
+    document.getElementById('newChatButton').addEventListener('click', () => {
+        createNewSession();
+        chatInput.focus();
+    });
+    
     // Suggested questions
     document.querySelectorAll('.suggested-item').forEach(button => {
         button.addEventListener('click', (e) => {
@@ -45,6 +52,7 @@ function setupEventListeners() {
 async function sendMessage() {
     const query = chatInput.value.trim();
     if (!query) return;
+    const chat = currentChat;
 
     // Disable input
     chatInput.value = '';
@@ -80,6 +88,12 @@ async function sendMessage() {
 
         const data = await response.json();
         
+        // Drop the reply if a new chat was started while waiting for it
+        if (chat !== currentChat) {
+            endSession(data.session_id);
+            return;
+        }
+        
         // Update session ID if new
         if (!currentSessionId) {
             currentSessionId = data.session_id;
@@ -90,13 +104,17 @@ async function sendMessage() {
         addMessage(data.answer, 'assistant', data.sources);
 
     } catch (error) {
+        if (chat !== currentChat) return;
+        
         // Replace loading message with error
         loadingMessage.remove();
         addMessage(`Error: ${error.message}`, 'assistant');
     } finally {
-        chatInput.disabled = false;
-        sendButton.disabled = false;
-        chatInput.focus();
+        if (chat === currentChat) {
+            chatInput.disabled = false;
+            sendButton.disabled = false;
+            chatInput.focus();
+        }
     }
 }
 
@@ -130,7 +148,7 @@ function addMessage(content, type, sources = null, isWelcome = false) {
         html += `
             <details class="sources-collapsible">
                 <summary class="sources-header">Sources</summary>
-                <div class="sources-content">${sources.join(', ')}</div>
+                <div class="sources-content">${sources.map(renderSource).join('')}</div>
             </details>
         `;
     }
@@ -142,6 +160,18 @@ function addMessage(content, type, sources = null, isWelcome = false) {
     return messageId;
 }
 
+// Render a source as a link that opens in a new tab, or as plain text if it has no link
+function renderSource(source) {
+    if (!/^https?:\/\//i.test(source.link || '')) return `<span>${escapeHtml(source.text)}</span>`;
+    
+    const link = document.createElement('a');
+    link.href = source.link;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = source.text;
+    return link.outerHTML;
+}
+
 // Helper function to escape HTML for user messages
 function escapeHtml(text) {
     const div = document.createElement('div');
@@ -151,9 +181,24 @@ function escapeHtml(text) {
 
 // Removed removeMessage function - no longer needed since we handle loading differently
 
+// Delete a finished session's history on the server
+async function endSession(sessionId) {
+    if (!sessionId) return;
+    try {
+        await fetch(`${API_URL}/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' });
+    } catch (error) {
+        console.error('Error ending session:', error);
+    }
+}
+
 async function createNewSession() {
+    endSession(currentSessionId);
     currentSessionId = null;
+    currentChat++;
     chatMessages.innerHTML = '';
+    chatInput.value = '';
+    chatInput.disabled = false;
+    sendButton.disabled = false;
     addMessage('Welcome to the Course Materials Assistant! I can help you with questions about courses, lessons and specific content. What would you like to know?', 'assistant', null, true);
 }
 

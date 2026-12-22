@@ -181,11 +181,8 @@ class DocumentProcessor:
                         # Create chunks for this lesson
                         chunks = self.chunk_text(lesson_text)
                         for idx, chunk in enumerate(chunks):
-                            # For the first chunk of each lesson, add lesson context
-                            if idx == 0:
-                                chunk_with_context = f"Lesson {current_lesson} content: {chunk}"
-                            else:
-                                chunk_with_context = chunk
+                            # Add course and lesson context to every chunk
+                            chunk_with_context = f"Course {course.title} Lesson {current_lesson} content: {chunk}"
                             
                             course_chunk = CourseChunk(
                                 content=chunk_with_context,
@@ -229,9 +226,8 @@ class DocumentProcessor:
                 
                 chunks = self.chunk_text(lesson_text)
                 for idx, chunk in enumerate(chunks):
-                    # For any chunk of each lesson, add lesson context & course title
-                  
-                    chunk_with_context = f"Course {course_title} Lesson {current_lesson} content: {chunk}"
+                    # Add course and lesson context to every chunk
+                    chunk_with_context = f"Course {course.title} Lesson {current_lesson} content: {chunk}"
                     
                     course_chunk = CourseChunk(
                         content=chunk_with_context,
@@ -249,7 +245,7 @@ class DocumentProcessor:
                 chunks = self.chunk_text(remaining_content)
                 for chunk in chunks:
                     course_chunk = CourseChunk(
-                        content=chunk,
+                        content=f"Course {course.title} content: {chunk}",
                         course_title=course.title,
                         chunk_index=chunk_counter
                     )

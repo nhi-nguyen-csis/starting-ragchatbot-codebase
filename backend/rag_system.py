@@ -3,6 +3,7 @@ import os
 from document_processor import DocumentProcessor
 from vector_store import VectorStore
 from ai_generator import AIGenerator
+from outline_cache import OutlineCache
 from session_manager import SessionManager
 from search_tools import ToolManager, CourseSearchTool, CourseOutlineTool
 from models import Course, Lesson, CourseChunk
@@ -16,14 +17,18 @@ class RAGSystem:
         # Initialize core components
         self.document_processor = DocumentProcessor(config.CHUNK_SIZE, config.CHUNK_OVERLAP)
         self.vector_store = VectorStore(config.CHROMA_PATH, config.EMBEDDING_MODEL, config.MAX_RESULTS)
-        self.ai_generator = AIGenerator(config.ANTHROPIC_API_KEY, config.ANTHROPIC_MODEL)
+        self.ai_generator = AIGenerator(
+            config.ANTHROPIC_API_KEY, config.ANTHROPIC_MODEL, OutlineCache(config.OUTLINE_CACHE_PATH)
+        )
         self.session_manager = SessionManager(config.MAX_HISTORY)
         
         # Initialize search tools
         self.tool_manager = ToolManager()
         self.search_tool = CourseSearchTool(self.vector_store)
         self.tool_manager.register_tool(self.search_tool)
-        self.outline_tool = CourseOutlineTool(self.vector_store)
+        self.outline_tool = CourseOutlineTool(
+            self.vector_store, config.OUTLINE_TOKEN_BUDGET, config.OUTLINE_LESSON_TOKENS
+        )
         self.tool_manager.register_tool(self.outline_tool)
     
     def add_course_document(self, file_path: str) -> Tuple[Course, int]:
@@ -40,11 +45,8 @@ class RAGSystem:
             # Process the document
             course, course_chunks = self.document_processor.process_course_document(file_path)
             
-            # Add course metadata to vector store for semantic search
-            self.vector_store.add_course_metadata(course)
-            
-            # Add course content chunks to vector store
-            self.vector_store.add_course_content(course_chunks)
+            # Add the course content and catalog entry together
+            self.vector_store.add_course(course, course_chunks)
             
             return course, len(course_chunks)
         except Exception as e:
@@ -88,8 +90,7 @@ class RAGSystem:
                     
                     if course and course.title not in existing_course_titles:
                         # This is a new course - add it to the vector store
-                        self.vector_store.add_course_metadata(course)
-                        self.vector_store.add_course_content(course_chunks)
+                        self.vector_store.add_course(course, course_chunks)
                         total_courses += 1
                         total_chunks += len(course_chunks)
                         print(f"Added new course: {course.title} ({len(course_chunks)} chunks)")
@@ -101,7 +102,7 @@ class RAGSystem:
         
         return total_courses, total_chunks
     
-    def query(self, query: str, session_id: Optional[str] = None) -> Tuple[str, List[str]]:
+    def query(self, query: str, session_id: Optional[str] = None) -> Tuple[str, List[Dict]]:
         """
         Process a user query using the RAG system with tool-based search.
         
@@ -120,6 +121,9 @@ class RAGSystem:
         if session_id:
             history = self.session_manager.get_conversation_history(session_id)
         
+        # Clear sources first, in case an earlier query failed before finishing
+        self.tool_manager.reset_sources()
+        
         # Generate response using AI with tools
         response = self.ai_generator.generate_response(
             query=prompt,
@@ -128,11 +132,8 @@ class RAGSystem:
             tool_manager=self.tool_manager
         )
         
-        # Get sources from the search tool
+        # Get the sources cited in the response
         sources = self.tool_manager.get_last_sources()
-
-        # Reset sources after retrieving them
-        self.tool_manager.reset_sources()
         
         # Update conversation history
         if session_id:

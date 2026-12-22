@@ -1,3 +1,4 @@
+import re
 import chromadb
 from chromadb.config import Settings
 from typing import List, Dict, Any, Optional
@@ -30,6 +31,10 @@ class SearchResults:
     def is_empty(self) -> bool:
         """Check if results are empty"""
         return len(self.documents) == 0
+
+def _without_none(metadata: Dict[str, Any]) -> Dict[str, Any]:
+    """Leave out missing values, which ChromaDB does not accept"""
+    return {key: value for key, value in metadata.items() if value is not None}
 
 class VectorStore:
     """Vector storage using ChromaDB for course content and metadata"""
@@ -80,7 +85,7 @@ class VectorStore:
         if course_name:
             course_title = self._resolve_course_name(course_name)
             if not course_title:
-                return SearchResults.empty(f"No course found matching '{course_name}'")
+                return SearchResults.empty(self.get_course_match_error(course_name))
         
         # Step 2: Build filter for content search
         filter_dict = self._build_filter(course_title, lesson_number)
@@ -100,20 +105,33 @@ class VectorStore:
             return SearchResults.empty(f"Search error: {str(e)}")
     
     def _resolve_course_name(self, course_name: str) -> Optional[str]:
-        """Use vector search to find best matching course by name"""
-        try:
-            results = self.course_catalog.query(
-                query_texts=[course_name],
-                n_results=1
-            )
-            
-            if results['documents'][0] and results['metadatas'][0]:
-                # Return the title (which is now the ID)
-                return results['metadatas'][0][0]['title']
-        except Exception as e:
-            print(f"Error resolving course name: {e}")
+        """Get the title of the one course matching the name, or None if missing or ambiguous"""
+        matches = self._find_matching_titles(course_name)
+        return matches[0] if len(matches) == 1 else None
+    
+    def _find_matching_titles(self, course_name: str) -> List[str]:
+        """
+        Find courses whose title is the given name or contains all of its words.
+        Vector search is not used here because it returns the nearest course even
+        when the requested one does not exist.
+        """
+        titles = self.get_existing_course_titles()
+        name = course_name.strip().casefold()
+        exact = [title for title in titles if title.casefold() == name]
+        if exact:
+            return exact
         
-        return None
+        words = set(re.findall(r'\w+', name)) - {"the", "course"}
+        if not words:
+            return []
+        return [title for title in titles if words <= set(re.findall(r'\w+', title.casefold()))]
+    
+    def get_course_match_error(self, course_name: str) -> str:
+        """Explain why a course name could not be resolved to a single course"""
+        matches = self._find_matching_titles(course_name)
+        if matches:
+            return f"'{course_name}' matches more than one course: {'; '.join(matches)}. Ask the user which one they mean."
+        return f"No course found matching '{course_name}'. Available courses: {'; '.join(self.get_existing_course_titles())}"
     
     def _build_filter(self, course_title: Optional[str], lesson_number: Optional[int]) -> Optional[Dict]:
         """Build ChromaDB filter from search parameters"""
@@ -132,6 +150,20 @@ class VectorStore:
             
         return {"lesson_number": lesson_number}
     
+    def add_course(self, course: Course, chunks: List[CourseChunk]):
+        """
+        Add a course's content, then its catalog entry, so a failure cannot leave
+        a listed course without content. Content added before a failure is removed.
+        """
+        is_new = course.title not in self.get_existing_course_titles()
+        try:
+            self.add_course_content(chunks)
+            self.add_course_metadata(course)
+        except Exception:
+            if is_new:
+                self.course_content.delete(where={"course_title": course.title})
+            raise
+    
     def add_course_metadata(self, course: Course):
         """Add course information to the catalog for semantic search"""
         import json
@@ -147,15 +179,16 @@ class VectorStore:
                 "lesson_link": lesson.lesson_link
             })
         
+        metadata = {
+            "title": course.title,
+            "instructor": course.instructor,
+            "course_link": course.course_link,
+            "lessons_json": json.dumps(lessons_metadata),  # Serialize as JSON string
+            "lesson_count": len(course.lessons)
+        }
         self.course_catalog.add(
             documents=[course_text],
-            metadatas=[{
-                "title": course.title,
-                "instructor": course.instructor,
-                "course_link": course.course_link,
-                "lessons_json": json.dumps(lessons_metadata),  # Serialize as JSON string
-                "lesson_count": len(course.lessons)
-            }],
+            metadatas=[_without_none(metadata)],
             ids=[course.title]
         )
     
@@ -165,11 +198,11 @@ class VectorStore:
             return
         
         documents = [chunk.content for chunk in chunks]
-        metadatas = [{
+        metadatas = [_without_none({
             "course_title": chunk.course_title,
-            "lesson_number": chunk.lesson_number,
+            "lesson_number": chunk.lesson_number,  # None for documents without lessons
             "chunk_index": chunk.chunk_index
-        } for chunk in chunks]
+        }) for chunk in chunks]
         # Use title with chunk index for unique IDs
         ids = [f"{chunk.course_title.replace(' ', '_')}_{chunk.chunk_index}" for chunk in chunks]
         
@@ -233,6 +266,22 @@ class VectorStore:
             print(f"Error getting courses metadata: {e}")
             return []
 
+    def get_lesson_chunks(self, course_title: str) -> Dict[int, List[str]]:
+        """Get all transcript chunks of a course in order, grouped by lesson number"""
+        try:
+            results = self.course_content.get(where={"course_title": course_title})
+            chunks = sorted(
+                zip(results['metadatas'], results['documents']),
+                key=lambda chunk: chunk[0]['chunk_index']
+            )
+            lessons = {}
+            for metadata, document in chunks:
+                lessons.setdefault(metadata.get('lesson_number'), []).append(document)
+            return lessons
+        except Exception as e:
+            print(f"Error getting lesson chunks: {e}")
+            return {}
+    
     def get_course_link(self, course_title: str) -> Optional[str]:
         """Get course link for a given course title"""
         try:

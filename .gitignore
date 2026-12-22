@@ -1,5 +1,7 @@
-# Environment variables
+# Environment variables and credentials
 .env
+.env.*
+!.env.example
 backend/.env
 
 # Python
@@ -17,6 +19,9 @@ ENV/
 # ChromaDB
 backend/chroma_db/
 
+# Saved course outlines
+backend/outline_cache.json*
+
 # Uploads
 uploads/
 
@@ -29,3 +34,6 @@ uploads/
 # OS
 .DS_Store
 Thumbs.db
+
+# local agent
+CLAUDE.local.md

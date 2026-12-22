@@ -41,10 +41,15 @@ class QueryRequest(BaseModel):
     query: str
     session_id: Optional[str] = None
 
+class Source(BaseModel):
+    """A source citation with an optional link to the lesson or course"""
+    text: str
+    link: Optional[str] = None
+
 class QueryResponse(BaseModel):
     """Response model for course queries"""
     answer: str
-    sources: List[str]
+    sources: List[Source]
     session_id: str
 
 class CourseStats(BaseModel):
@@ -60,6 +65,9 @@ def get_user_error_message(error: Exception) -> str:
         return "The configured AI model is not available. Please check the model configuration."
     if isinstance(error, anthropic.RateLimitError):
         return "The AI service is receiving too many requests. Please try again shortly."
+    # A spending limit is reported as a plain 400 error, so only its text identifies it
+    if isinstance(error, anthropic.BadRequestError) and "usage limits" in str(error):
+        return "The AI service has reached its usage limit. Please contact the administrator."
     if isinstance(error, anthropic.APIConnectionError):
         return "Could not reach the AI service. Please try again shortly."
     if isinstance(error, anthropic.APIError):
@@ -89,6 +97,11 @@ async def query_documents(request: QueryRequest):
         # Log the details on the server and return only a safe message
         print(f"Error processing query: {type(e).__name__}: {e}")
         raise HTTPException(status_code=500, detail=get_user_error_message(e))
+
+@app.delete("/api/sessions/{session_id}", status_code=204)
+async def delete_session(session_id: str):
+    """Remove a conversation's history when the user starts a new chat"""
+    rag_system.session_manager.clear_session(session_id)
 
 @app.get("/api/courses", response_model=CourseStats)
 async def get_course_stats():
