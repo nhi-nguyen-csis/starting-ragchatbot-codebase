@@ -4,13 +4,14 @@ Regression tests for source attribution: an answer may only list sources it used
 Run from backend/:  uv run python -m unittest discover -s tests
 No network or API key is needed: Claude is faked and embeddings are a stub.
 """
+import asyncio
 import io
 import os
 import tempfile
 import unittest
 from contextlib import redirect_stdout
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import anthropic
 import httpx
@@ -248,6 +249,20 @@ class SourceTests(unittest.TestCase):
         self.assertNotIn("first answer", self.requests[0]["system"])
         self.ask(reply(text("x")), session_id=other)
         self.assertIn("other answer", self.requests[0]["system"])
+
+    def test_app_starts_and_lists_no_courses_if_the_catalog_is_unreadable(self):
+        import app
+        store = self.rag.vector_store
+        broken = Mock(wraps=store.course_catalog)
+        broken.get.side_effect = RuntimeError("database is locked at /secret/path")
+        chunk_count = store.course_content.count()
+        with patch.object(store, "course_catalog", broken), redirect_stdout(io.StringIO()) as log:
+            asyncio.run(app.startup_event())
+            response = self.api.get("/api/courses")
+        self.assertEqual((response.status_code, response.json()), (200, {"total_courses": 0, "course_titles": []}))
+        self.assertIn("/secret/path", log.getvalue())
+        self.assertIn("Loaded 0 courses", log.getvalue())
+        self.assertEqual(store.course_content.count(), chunk_count)
 
     def test_failed_query_does_not_leak_sources(self):
         failed = self.ask(tool_calls(outline(MCP)), RuntimeError("second call failed"))

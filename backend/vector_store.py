@@ -115,7 +115,7 @@ class VectorStore:
         Vector search is not used here because it returns the nearest course even
         when the requested one does not exist.
         """
-        titles = self.get_existing_course_titles()
+        titles = self._read_course_titles()
         name = course_name.strip().casefold()
         exact = [title for title in titles if title.casefold() == name]
         if exact:
@@ -131,7 +131,7 @@ class VectorStore:
         matches = self._find_matching_titles(course_name)
         if matches:
             return f"'{course_name}' matches more than one course: {'; '.join(matches)}. Ask the user which one they mean."
-        return f"No course found matching '{course_name}'. Available courses: {'; '.join(self.get_existing_course_titles())}"
+        return f"No course found matching '{course_name}'. Available courses: {'; '.join(self._read_course_titles())}"
     
     def _build_filter(self, course_title: Optional[str], lesson_number: Optional[int]) -> Optional[Dict]:
         """Build ChromaDB filter from search parameters"""
@@ -155,7 +155,8 @@ class VectorStore:
         Add a course's content, then its catalog entry, so a failure cannot leave
         a listed course without content. Content added before a failure is removed.
         """
-        is_new = course.title not in self.get_existing_course_titles()
+        # If the catalog can't be read, stop here: an existing course could look new and lose its content below
+        is_new = course.title not in self._read_course_titles()
         try:
             self.add_course_content(chunks)
             self.add_course_metadata(course)
@@ -223,14 +224,14 @@ class VectorStore:
         except Exception as e:
             print(f"Error clearing data: {e}")
     
+    def _read_course_titles(self) -> List[str]:
+        """Get all course titles, raising if the catalog can't be read, so that isn't mistaken for no courses"""
+        return self.course_catalog.get()['ids']
+    
     def get_existing_course_titles(self) -> List[str]:
-        """Get all existing course titles from the vector store"""
+        """Get all course titles, or none if the catalog can't be read, for callers that can carry on without them"""
         try:
-            # Get all documents from the catalog
-            results = self.course_catalog.get()
-            if results and 'ids' in results:
-                return results['ids']
-            return []
+            return self._read_course_titles()
         except Exception as e:
             print(f"Error getting existing course titles: {e}")
             return []
@@ -247,40 +248,29 @@ class VectorStore:
             return 0
     
     def get_all_courses_metadata(self) -> List[Dict[str, Any]]:
-        """Get metadata for all courses in the vector store"""
+        """Get metadata for all courses in the vector store, raising if it can't be read"""
         import json
-        try:
-            results = self.course_catalog.get()
-            if results and 'metadatas' in results:
-                # Parse lessons JSON for each course
-                parsed_metadata = []
-                for metadata in results['metadatas']:
-                    course_meta = metadata.copy()
-                    if 'lessons_json' in course_meta:
-                        course_meta['lessons'] = json.loads(course_meta['lessons_json'])
-                        del course_meta['lessons_json']  # Remove the JSON string version
-                    parsed_metadata.append(course_meta)
-                return parsed_metadata
-            return []
-        except Exception as e:
-            print(f"Error getting courses metadata: {e}")
-            return []
+        # Parse lessons JSON for each course
+        parsed_metadata = []
+        for metadata in self.course_catalog.get()['metadatas']:
+            course_meta = metadata.copy()
+            if 'lessons_json' in course_meta:
+                course_meta['lessons'] = json.loads(course_meta['lessons_json'])
+                del course_meta['lessons_json']  # Remove the JSON string version
+            parsed_metadata.append(course_meta)
+        return parsed_metadata
 
     def get_lesson_chunks(self, course_title: str) -> Dict[int, List[str]]:
-        """Get all transcript chunks of a course in order, grouped by lesson number"""
-        try:
-            results = self.course_content.get(where={"course_title": course_title})
-            chunks = sorted(
-                zip(results['metadatas'], results['documents']),
-                key=lambda chunk: chunk[0]['chunk_index']
-            )
-            lessons = {}
-            for metadata, document in chunks:
-                lessons.setdefault(metadata.get('lesson_number'), []).append(document)
-            return lessons
-        except Exception as e:
-            print(f"Error getting lesson chunks: {e}")
-            return {}
+        """Get all transcript chunks of a course in order, grouped by lesson number, raising if they can't be read"""
+        results = self.course_content.get(where={"course_title": course_title})
+        chunks = sorted(
+            zip(results['metadatas'], results['documents']),
+            key=lambda chunk: chunk[0]['chunk_index']
+        )
+        lessons = {}
+        for metadata, document in chunks:
+            lessons.setdefault(metadata.get('lesson_number'), []).append(document)
+        return lessons
     
     def get_course_link(self, course_title: str) -> Optional[str]:
         """Get course link for a given course title"""
