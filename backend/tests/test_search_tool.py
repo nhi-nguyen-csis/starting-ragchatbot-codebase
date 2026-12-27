@@ -4,14 +4,16 @@ Tests for CourseSearchTool.execute, against a real ChromaDB in a temporary folde
 Run from backend/:  uv run python -m unittest tests.test_search_tool
 No network or API key is needed: embeddings are a stub.
 """
+import io
 import os
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from unittest.mock import Mock, patch
 
 from config import config
 from document_processor import DocumentProcessor
-from search_tools import CourseSearchTool
+from search_tools import CourseSearchTool, ToolError, ToolManager
 from vector_store import SearchResults, VectorStore
 from tests.test_sources import COMPUTER_USE, MCP, RETRIEVAL, StubEmbedding, lesson_link, write_course
 
@@ -118,6 +120,19 @@ class CourseSearchToolTests(unittest.TestCase):
             with self.subTest(number=number):
                 self.assertEqual(self.search(course_name=MCP, lesson_number=number),
                                  f"Invalid lesson number '{number}'. Lesson numbers are whole numbers, such as 1.")
+
+    # Database problems
+
+    def test_database_failure_becomes_an_error_without_details(self):
+        manager = ToolManager()
+        manager.register_tool(self.tool)
+        failure = RuntimeError("no such table at /secret/path")
+        with patch.object(self.store, "course_content", Mock(query=Mock(side_effect=failure))), \
+             redirect_stdout(io.StringIO()) as log:
+            result = manager.execute_tool("search_course_content", query="topic", course_name=MCP)
+        self.assertIsInstance(result, ToolError)
+        self.assertNotIn("/secret/path", result)
+        self.assertIn("/secret/path", log.getvalue())  # the details stay in the server log
 
     # Sources
 

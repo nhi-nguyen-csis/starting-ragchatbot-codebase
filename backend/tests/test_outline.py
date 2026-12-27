@@ -13,6 +13,7 @@ from unittest.mock import Mock
 from ai_generator import AIGenerator
 from outline_cache import OutlineCache
 from search_tools import CourseOutlineTool, ToolManager
+from tests.test_sources import outline, reply, text, tool_calls
 
 
 def make_store(chunks, links=True):
@@ -139,6 +140,36 @@ class OutlineCacheTests(unittest.TestCase):
         self.assertEqual(self.ask(plain=False)[1], 1)
         self.assertEqual(self.create.call_args.kwargs["messages"][0]["content"], "My question")
         self.assertEqual(self.ask(calls=2)[1], 1)  # other results are needed as well
+
+    def ask_in_rounds(self, *responses):
+        """Ask a question with Claude's responses scripted; returns the answer"""
+        manager = ToolManager()
+        manager.register_tool(CourseOutlineTool(make_store(self.chunks), 8000, 750))
+        generator = AIGenerator("key", "model", OutlineCache(self.path))
+        generator.client = Mock()
+        generator.client.messages.create.side_effect = list(responses)
+        self.create = generator.client.messages.create
+        return generator.generate_response("My question", None, manager.get_tool_definitions(), manager)
+
+    def test_saved_outline_does_not_end_a_question_that_needs_more(self):
+        self.ask()  # saves the outline
+        plain = outline("Course", include_summaries=True, plain=True)
+        not_plain = outline("Course", include_summaries=True)
+        for name, first in (("outline needed for a lookup", tool_calls(not_plain)),
+                            ("outline with another call", tool_calls(plain, not_plain))):
+            with self.subTest(name):
+                answer = self.ask_in_rounds(first, tool_calls(not_plain), reply(text("Compared")))
+                self.assertEqual((answer, self.create.call_count), ("Compared", 3))
+
+    def test_plain_outline_in_the_second_round_does_not_use_the_cache(self):
+        plain = tool_calls(outline("Course", include_summaries=True, plain=True))
+        written = reply(text("My answer", "Course - Lesson 0", "Course - Lesson 1"))
+        self.assertEqual(self.ask_in_rounds(tool_calls(outline("Course")), plain, written), "My answer")
+        self.assertFalse(os.path.exists(self.path))
+
+        self.ask()  # saves the outline
+        self.assertEqual(self.ask_in_rounds(tool_calls(outline("Course")), plain, written), "My answer")
+        self.assertEqual(self.create.call_args.kwargs["messages"][0]["content"], "My question")
 
     def test_incomplete_or_failed_outlines_are_not_saved(self):
         for case in ({"cited": (0,)}, {"cited": ()}, {"stop_reason": "max_tokens"}, {"stop_reason": "refusal"}):

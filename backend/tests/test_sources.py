@@ -4,13 +4,14 @@ Regression tests for source attribution: an answer may only list sources it used
 Run from backend/:  uv run python -m unittest discover -s tests
 No network or API key is needed: Claude is faked and embeddings are a stub.
 """
+import asyncio
 import io
 import os
 import tempfile
 import unittest
 from contextlib import redirect_stdout
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import anthropic
 import httpx
@@ -63,9 +64,9 @@ def reply(*blocks):
     return SimpleNamespace(stop_reason="end_turn", content=list(blocks))
 
 
-def tool_calls(*calls):
+def tool_calls(*calls, id_prefix="tool"):
     return SimpleNamespace(stop_reason="tool_use", content=[
-        SimpleNamespace(type="tool_use", id=f"tool_{i}", name=name, input=args)
+        SimpleNamespace(type="tool_use", id=f"{id_prefix}_{i}", name=name, input=args)
         for i, (name, args) in enumerate(calls)
     ])
 
@@ -193,13 +194,28 @@ class SourceTests(unittest.TestCase):
         found = self.sources(tool_calls(search()), reply(text("Answer", titles[0])))
         self.assertEqual([s["text"] for s in found], [titles[0]])
 
+    def test_sources_cited_from_both_rounds_are_listed(self):
+        first, second = f"{MCP} - Lesson 1", f"{RETRIEVAL} - Lesson 2"
+        found = self.sources(tool_calls(search(course_name=MCP, lesson_number=1)),
+                             tool_calls(search(course_name=RETRIEVAL, lesson_number=2)),
+                             reply(text("Both", first, second)))
+        self.assertCountEqual(found, [{"text": first, "link": lesson_link(MCP, 1)},
+                                      {"text": second, "link": lesson_link(RETRIEVAL, 2)}])
+
+    def test_only_the_final_answers_citations_are_sources(self):
+        # The outline was only used to find what to search for, and is cited in text the user never sees
+        second_round = tool_calls(search(course_name=RETRIEVAL, lesson_number=2))
+        second_round.content.insert(0, text("Lesson 1 is about X", f"{MCP} - Lesson 1"))
+        found = self.sources(tool_calls(outline(MCP)), second_round, reply(text("Found", f"{RETRIEVAL} - Lesson 2")))
+        self.assertEqual([s["text"] for s in found], [f"{RETRIEVAL} - Lesson 2"])
+
     def test_general_question_has_no_sources(self):
         self.assertEqual(self.sources(reply(text("4"))), [])
 
     def test_final_call_asks_for_an_answer(self):
         # Without both of these, Claude often returned an empty reply to citable results
-        self.sources(tool_calls(outline(MCP)), reply(text("Lessons", MCP)))
-        final = self.requests[1]
+        self.sources(tool_calls(outline(MCP)), tool_calls(search(course_name=MCP)), reply(text("Lessons", MCP)))
+        final = self.requests[2]
         self.assertEqual(final["tools"], self.requests[0]["tools"])
         self.assertEqual(final["tool_choice"], {"type": "none"})
         self.assertEqual(final["messages"][-1]["content"][-1]["type"], "text")
@@ -233,6 +249,20 @@ class SourceTests(unittest.TestCase):
         self.assertNotIn("first answer", self.requests[0]["system"])
         self.ask(reply(text("x")), session_id=other)
         self.assertIn("other answer", self.requests[0]["system"])
+
+    def test_app_starts_and_lists_no_courses_if_the_catalog_is_unreadable(self):
+        import app
+        store = self.rag.vector_store
+        broken = Mock(wraps=store.course_catalog)
+        broken.get.side_effect = RuntimeError("database is locked at /secret/path")
+        chunk_count = store.course_content.count()
+        with patch.object(store, "course_catalog", broken), redirect_stdout(io.StringIO()) as log:
+            asyncio.run(app.startup_event())
+            response = self.api.get("/api/courses")
+        self.assertEqual((response.status_code, response.json()), (200, {"total_courses": 0, "course_titles": []}))
+        self.assertIn("/secret/path", log.getvalue())
+        self.assertIn("Loaded 0 courses", log.getvalue())
+        self.assertEqual(store.course_content.count(), chunk_count)
 
     def test_failed_query_does_not_leak_sources(self):
         failed = self.ask(tool_calls(outline(MCP)), RuntimeError("second call failed"))
