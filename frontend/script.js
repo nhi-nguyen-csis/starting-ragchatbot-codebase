@@ -23,7 +23,27 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 // Event Listeners
+function setupThemeToggle() {
+    const toggle = document.getElementById('themeToggle');
+    const root = document.documentElement;
+
+    const sync = () => {
+        const isLight = root.getAttribute('data-theme') === 'light';
+        toggle.setAttribute('aria-label', isLight ? 'Switch to dark mode' : 'Switch to light mode');
+    };
+    sync();
+
+    toggle.addEventListener('click', () => {
+        const next = root.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
+        root.setAttribute('data-theme', next);
+        try { localStorage.setItem('theme', next); } catch (e) {}
+        sync();
+    });
+}
+
 function setupEventListeners() {
+    setupThemeToggle();
+
     // Chat functionality
     sendButton.addEventListener('click', sendMessage);
     chatInput.addEventListener('keypress', (e) => {
