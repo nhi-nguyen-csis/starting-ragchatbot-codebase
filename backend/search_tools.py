@@ -169,7 +169,7 @@ class CourseOutlineTool(Tool):
                     },
                     "plain_outline": {
                         "type": "boolean",
-                        "description": "True only if the user wants the standard outline of the whole course and nothing else. False if they also ask or compare anything, or want a particular focus, length, format or language"
+                        "description": "True only if the user wants the standard outline of the whole course and nothing else. False if they also ask or compare anything, want a particular focus, length, format or language, or you need the outline to look something else up"
                     }
                 },
                 "required": ["course_name", "include_summaries", "plain_outline"]
@@ -273,7 +273,7 @@ class ToolManager:
         """Get all tool definitions for Anthropic tool calling"""
         return [tool.get_tool_definition() for tool in self.tools.values()]
     
-    def execute_tool(self, tool_name: str, **kwargs) -> Union[str, List[Dict[str, Any]]]:
+    def execute_tool(self, tool_name: str, /, **kwargs) -> Union[str, List[Dict[str, Any]]]:
         """Execute a tool by name with given parameters"""
         if tool_name not in self.tools:
             return ToolError(f"Tool '{tool_name}' not found")

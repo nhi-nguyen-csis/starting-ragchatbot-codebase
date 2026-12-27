@@ -79,6 +79,9 @@ class VectorStore:
             
         Returns:
             SearchResults object with documents and metadata
+            
+        Raises:
+            Exception: If the database fails. ToolManager.execute_tool reports it to Claude as an error
         """
         # Step 1: Resolve course name if provided
         course_title = None
@@ -94,15 +97,12 @@ class VectorStore:
         # Use provided limit or fall back to configured max_results
         search_limit = limit if limit is not None else self.max_results
         
-        try:
-            results = self.course_content.query(
-                query_texts=[query],
-                n_results=search_limit,
-                where=filter_dict
-            )
-            return SearchResults.from_chroma(results)
-        except Exception as e:
-            return SearchResults.empty(f"Search error: {str(e)}")
+        results = self.course_content.query(
+            query_texts=[query],
+            n_results=search_limit,
+            where=filter_dict
+        )
+        return SearchResults.from_chroma(results)
     
     def _resolve_course_name(self, course_name: str) -> Optional[str]:
         """Get the title of the one course matching the name, or None if missing or ambiguous"""

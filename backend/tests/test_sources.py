@@ -63,9 +63,9 @@ def reply(*blocks):
     return SimpleNamespace(stop_reason="end_turn", content=list(blocks))
 
 
-def tool_calls(*calls):
+def tool_calls(*calls, id_prefix="tool"):
     return SimpleNamespace(stop_reason="tool_use", content=[
-        SimpleNamespace(type="tool_use", id=f"tool_{i}", name=name, input=args)
+        SimpleNamespace(type="tool_use", id=f"{id_prefix}_{i}", name=name, input=args)
         for i, (name, args) in enumerate(calls)
     ])
 
@@ -193,13 +193,28 @@ class SourceTests(unittest.TestCase):
         found = self.sources(tool_calls(search()), reply(text("Answer", titles[0])))
         self.assertEqual([s["text"] for s in found], [titles[0]])
 
+    def test_sources_cited_from_both_rounds_are_listed(self):
+        first, second = f"{MCP} - Lesson 1", f"{RETRIEVAL} - Lesson 2"
+        found = self.sources(tool_calls(search(course_name=MCP, lesson_number=1)),
+                             tool_calls(search(course_name=RETRIEVAL, lesson_number=2)),
+                             reply(text("Both", first, second)))
+        self.assertCountEqual(found, [{"text": first, "link": lesson_link(MCP, 1)},
+                                      {"text": second, "link": lesson_link(RETRIEVAL, 2)}])
+
+    def test_only_the_final_answers_citations_are_sources(self):
+        # The outline was only used to find what to search for, and is cited in text the user never sees
+        second_round = tool_calls(search(course_name=RETRIEVAL, lesson_number=2))
+        second_round.content.insert(0, text("Lesson 1 is about X", f"{MCP} - Lesson 1"))
+        found = self.sources(tool_calls(outline(MCP)), second_round, reply(text("Found", f"{RETRIEVAL} - Lesson 2")))
+        self.assertEqual([s["text"] for s in found], [f"{RETRIEVAL} - Lesson 2"])
+
     def test_general_question_has_no_sources(self):
         self.assertEqual(self.sources(reply(text("4"))), [])
 
     def test_final_call_asks_for_an_answer(self):
         # Without both of these, Claude often returned an empty reply to citable results
-        self.sources(tool_calls(outline(MCP)), reply(text("Lessons", MCP)))
-        final = self.requests[1]
+        self.sources(tool_calls(outline(MCP)), tool_calls(search(course_name=MCP)), reply(text("Lessons", MCP)))
+        final = self.requests[2]
         self.assertEqual(final["tools"], self.requests[0]["tools"])
         self.assertEqual(final["tool_choice"], {"type": "none"})
         self.assertEqual(final["messages"][-1]["content"][-1]["type"], "text")
